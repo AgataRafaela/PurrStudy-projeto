@@ -5,6 +5,7 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { auth, firebaseConfigured } from './firebase';
 import { friendlyAuthError, signInWithGoogle, signOutUser } from './services/auth';
 import { saveCompletedSession } from './services/studyHistory';
+import { getRunningTimerMode } from './services/timerStorage';
 import Header from './components/Header.jsx';
 import Timer from './components/Timer.jsx';
 import History from './components/History.jsx';
@@ -17,8 +18,10 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [authReady, setAuthReady] = useState(!firebaseConfigured);
   const [authLoading, setAuthLoading] = useState(false);
-  const [page, setPage] = useState('home');
-  const [mode, setMode] = useState('pomodoro');
+  // se havia um cronômetro rodando antes do reload/descarte da aba, reabre direto nele
+  const [runningMode] = useState(() => getRunningTimerMode());
+  const [page, setPage] = useState(runningMode ? 'timer' : 'home');
+  const [mode, setMode] = useState(runningMode || 'pomodoro');
   const [toast, setToast] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -41,19 +44,19 @@ export default function App() {
     try { await signOutUser(); setPage('home'); setToast('Você saiu da sua conta. Até logo!'); }
     catch { setToast('Não foi possível sair agora. Tente novamente.'); }
   }
+  // não depende do estado `user`: após um reload o login ainda está sendo restaurado,
+  // então saveCompletedSession espera o Firebase Auth ficar pronto antes de decidir.
   const handleComplete = useCallback(async seconds => {
-    if (!user) {
-      setToast('Sessão concluída! Entre com Google para salvar seu histórico. ♡');
-      return;
-    }
     setSaving(true);
     try {
       const result = await saveCompletedSession(seconds);
-      setToast(result.saved ? 'Sessão salva no seu histórico. Mandou bem! ♡' : 'Entre com Google para salvar seu histórico.');
+      setToast(result.saved
+        ? 'Sessão salva no seu histórico. Mandou bem! ♡'
+        : 'Sessão concluída! Entre com Google para salvar seu histórico. ♡');
     } catch {
       setToast('Sessão concluída, mas não conseguimos salvar. Confira sua conexão.');
     } finally { setSaving(false); }
-  }, [user]);
+  }, []);
 
   function chooseMode(nextMode) { setMode(nextMode); setPage('timer'); setToast(''); window.scrollTo({ top: 0, behavior: 'smooth' }); }
   const showHome = () => { setPage('home'); setToast(''); };

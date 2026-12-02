@@ -12,6 +12,26 @@ import {
   ArrowLeft,
   Save,
 } from 'lucide-react';
+import { loadTimerState, saveTimerState } from '../services/timerStorage';
+
+function startTicker(callback, ms) {
+  try {
+    const code = `const id = setInterval(() => postMessage(0), ${ms});
+onmessage = () => clearInterval(id);`;
+    const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+    const worker = new Worker(url);
+    worker.onmessage = callback;
+
+    return () => {
+      worker.postMessage(0);
+      worker.terminate();
+      URL.revokeObjectURL(url);
+    };
+  } catch {
+    const id = window.setInterval(callback, ms);
+    return () => window.clearInterval(id);
+  }
+}
 
 function clock(seconds) {
   const safeSeconds = Math.max(0, Math.floor(seconds || 0));
@@ -27,28 +47,63 @@ function clock(seconds) {
 export default function Timer({ mode, onBack, onComplete }) {
   const pomodoro = mode === 'pomodoro';
 
-  const [focusMinutes, setFocusMinutes] = useState(25);
-  const [breakMinutes, setBreakMinutes] = useState(5);
-  const [freeMinutes, setFreeMinutes] = useState(60);
-  const [remaining, setRemaining] = useState(25 * 60);
-  const [elapsed, setElapsed] = useState(0);
-  const [running, setRunning] = useState(false);
-  const [phase, setPhase] = useState('focus');
-  const [cycle, setCycle] = useState(1);
-  const [notice, setNotice] = useState('');
+  // estado restaurado do localStorage (se a aba foi descartada/recarregada)
+  const [initial] = useState(() => loadTimerState(mode));
+
+  const [focusMinutes, setFocusMinutes] = useState(initial.focusMinutes);
+  const [breakMinutes, setBreakMinutes] = useState(initial.breakMinutes);
+  const [freeMinutes, setFreeMinutes] = useState(initial.freeMinutes);
+  const [remaining, setRemaining] = useState(initial.remaining);
+  const [elapsed, setElapsed] = useState(initial.elapsed);
+  const [running, setRunning] = useState(initial.running);
+  const [phase, setPhase] = useState(initial.phase);
+  const [cycle, setCycle] = useState(initial.cycle);
+  const [notice, setNotice] = useState(() =>
+    initial.completedAway === 'focus'
+      ? 'Seu bloco de foco terminou enquanto você estava fora. Hora de descansar! ♡'
+      : initial.completedAway === 'break'
+        ? 'Sua pausa terminou enquanto você estava fora. Pronto para mais um ciclo?'
+        : ''
+  );
   const [finishing, setFinishing] = useState(false);
   const [notificationsEnabled, setNotificationsEnabled] = useState(
     typeof Notification !== 'undefined' &&
       Notification.permission === 'granted'
   );
 
-  const endAt = useRef(null);
+  const endAt = useRef(initial.endAt);
   const notified = useRef(false);
+  const awayHandled = useRef(false);
+
+  // salva o estado a cada mudança (inclui o timestamp de fim/início)
+  useEffect(() => {
+    saveTimerState(mode, {
+      focusMinutes,
+      breakMinutes,
+      freeMinutes,
+      phase,
+      cycle,
+      running,
+      remaining,
+      elapsed,
+      endAt: running ? endAt.current : null,
+    });
+  }, [mode, focusMinutes, breakMinutes, freeMinutes, phase, cycle, running, remaining, elapsed]);
+
+  // a fase de foco terminou com o app fechado: registra a sessão uma única vez
+  useEffect(() => {
+    if (awayHandled.current || !initial.completedAway) return;
+    awayHandled.current = true;
+
+    if (initial.completedAway === 'focus') {
+      onComplete(initial.focusMinutes * 60);
+    }
+  }, [initial, onComplete]);
 
   useEffect(() => {
     if (!running) return undefined;
 
-    const interval = window.setInterval(() => {
+    const stopTicker = startTicker(() => {
       if (pomodoro) {
         const next = Math.max(
           0,
@@ -93,7 +148,7 @@ export default function Timer({ mode, onBack, onComplete }) {
       }
     }, 250);
 
-    return () => window.clearInterval(interval);
+    return stopTicker;
   }, [running, pomodoro, phase, focusMinutes, breakMinutes, onComplete]);
 
   async function sendNotification(title, body) {

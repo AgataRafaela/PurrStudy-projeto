@@ -12,6 +12,8 @@ function localDateId(date = new Date()) {
 }
 
 export async function saveCompletedSession(seconds) {
+  // após reload, currentUser é null ate o Firebase restaurar o login salvo
+  if (auth?.authStateReady) await auth.authStateReady();
   const user = auth?.currentUser;
   if (!user || !db) return { saved: false, reason: 'signed-out' };
   const safeSeconds = Math.max(0, Math.floor(Number(seconds) || 0));
